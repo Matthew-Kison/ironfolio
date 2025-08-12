@@ -1,0 +1,176 @@
+export const metadata = {
+  title: "Vercel 브랜치 배포 전략: main·dev·stage 운영 모범사례",
+  description: "자동 배포 제어, 프리뷰 도메인 네이밍, 릴리즈 태그 운용으로 안정적인 운영 배포 파이프라인을 구축합니다.",
+};
+
+# Vercel 브랜치 배포 전략
+
+실무에서 **main/dev/stage**를 이렇게 굴립니다. 핵심은 **운영(prod)은 보수적으로**, **프리뷰는 빠르게**입니다.
+
+> 운영 사고의 상당수는 “의도치 않은 배포”에서 발생합니다. 운영 배포 경로를 좁히고 가시성을 높이세요.
+
+---
+
+## 자동 배포 제어
+
+브랜치별 자동 배포 on/off 전략과 vercel.json 샘플…
+
+브랜치별 자동 배포 on/off를 `vercel.json`으로 관리합니다. 운영 안정성을 위해 **main 자동 배포는 끄고**, `dev`/`stage`는 **프리뷰 전용**으로 둡니다.
+
+```json
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "main": false,
+      "dev": true,
+      "stage": true
+    }
+  }
+}
+```
+
+## 브랜치 역할 요약
+
+- **main (production)**: 고객 트래픽이 붙는 운영 배포 전용. 변경은 PR 머지로만 유입, 자동 배포는 비활성화 권장
+- **stage (preview)**: 운영 직전 검증과 릴리즈 후보 테스트. 운영 도메인과 분리, QA/PO 검수용
+- **dev (preview)**: 통합 개발 환경. 빈번한 배포/실험 허용, 속도 우선
+
+> 원칙: 운영 경로는 좁고 느리게, 프리뷰는 넓고 빠르게. 운영은 “머지 + 명시적 승격/릴리즈”로만 배포되게 만드세요.
+
+---
+
+## 프리뷰 도메인 네이밍 전략
+
+프리뷰 주소는 가독성과 추적성이 중요합니다. 다음을 권장합니다.
+
+- **브랜치 식별 가능**: `feature-xxx`가 URL에 드러나도록
+- **환경 식별 가능**: dev / stage 프리뷰가 한눈에 구분되도록
+- **와일드카드 도메인 사용**: `*.preview.example.com` 형태로 브랜치별 서브도메인 자동 부여
+
+설정 가이드(요약):
+
+1. DNS에 `*.preview.example.com` 와일드카드 CNAME을 프로젝트의 Vercel 도메인으로 연결
+2. Vercel 프로젝트 Settings → Domains에서 `*.preview.example.com` 추가 시 Environment를 **Preview**로 지정
+3. 이제 브랜치별로 `dev.preview.example.com`, `stage.preview.example.com`, `feature-x.preview.example.com`처럼 자동 발급됩니다
+
+> 기본 Vercel 프리뷰 URL도 유지되지만, 와일드카드 커스텀 도메인이 있으면 공유/가독성이 훨씬 좋아집니다.
+
+---
+
+## 환경 변수와 시크릿 분리
+
+Vercel은 **Development / Preview / Production** 3가지 환경을 제공합니다. 동일 키라도 환경 별 값이 다르게 설정되도록 분리하세요.
+
+- **Production**: 운영 API, 결제 키, 실데이터 접근 토큰 등
+- **Preview**: 스테이징 API, 샌드박스 결제 키, 더 느슨한 규칙의 외부 연동 키
+- **Development**: 로컬/개발자용, 민감도 낮은 키
+
+팁
+
+- 클라이언트에 노출 가능한 값은 `NEXT_PUBLIC_` 접두어 사용
+- 운영/프리뷰를 런타임에서 구분하려면 `process.env.VERCEL_ENV` 값(`production | preview | development`) 활용
+
+---
+
+## 릴리즈 태그 운용(semver)
+
+- **태그는 운영 이력의 기준점**입니다. `v1.4.0` 같은 semver를 사용하고, 태그마다 변경 이유/핵심 사항을 남기세요.
+- 권장 플로우: PR 머지 → main → 태그 생성 → 체인지로그/릴리즈 노트 발행
+
+```bash
+# 태그 생성 및 푸시
+git tag -a v1.4.0 -m "feat: 신규 청구서 내보내기 추가"
+git push origin v1.4.0
+```
+
+> 태그 자체가 Vercel 배포를 트리거하지는 않습니다. 운영 배포는 보통 main에 머지되며, 태그는 그 시점을 고정/문서화합니다.
+
+---
+
+## 배포 승인 게이트 설계
+
+운영 사고를 줄이는 핵심은 “필수 체크 통과 + 승인”입니다.
+
+- **main 자동 배포 비활성화**: 위 `vercel.json`처럼 main은 자동 배포 off
+- **브랜치 보호 규칙**(GitHub/GitLab):
+  - 필수 리뷰어(코드 오너) 승인 요구
+  - 필수 상태 체크(예: Lint, 테스트, E2E, Vercel 프리뷰 빌드) 모두 green일 때만 머지 가능
+- **스테이지 승인**: `stage` 브랜치에는 QA/PO 승인 체크리스트를 적용하고, 승인된 커밋만 main으로 승격
+
+체크 예시
+
+- Lint/Type check 통과
+- 유닛/통합 테스트 통과
+- 접근성/성능 기준(Lighthouse) 최소 점수 이상
+- 주요 유즈케이스 E2E 그린
+
+---
+
+## 롤백과 승격 전략
+
+- **롤백**: Vercel 대시보드에서 이전 Production 배포를 선택해 손쉽게 롤백할 수 있습니다. 롤백은 “도메인을 이전 배포에 다시 연결”하는 개념이라 빠르고 안전합니다.
+- **프리뷰 승격**: 프리뷰 중 특정 커밋이 충분히 검증됐다면, 해당 커밋을 main에 머지해 운영으로 승격합니다. 운영 도메인을 별도 에일리어스로 운용할 경우 특정 배포로 도메인 포인터를 전환하는 방식도 가능합니다.
+
+---
+
+## 프리뷰 검색 엔진 차단
+
+프리뷰가 검색에 노출되면 중복/미완성 콘텐츠로 SEO가 훼손될 수 있습니다. 비운영 환경에는 noindex 헤더를 권장합니다. Next.js `middleware` 예시:
+
+```ts
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+
+export function middleware(_: NextRequest) {
+  const res = NextResponse.next();
+  if (process.env.VERCEL_ENV !== "production") {
+    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
+  return res;
+}
+```
+
+> 운영 이외 환경에서 `X-Robots-Tag`를 강제해 크롤링을 차단합니다.
+
+---
+
+## 빌드 최적화: Ignored Build Step
+
+문서/디자인만 바뀐 커밋에서 빌드를 건너뛰면 비용과 시간을 절약할 수 있습니다. Vercel Project Settings → Git → Ignored Build Step에 아래 스크립트 예시를 넣습니다.
+
+```bash
+# docs나 마크다운만 변경되면 빌드 건너뛰기(0 반환 = ignore)
+CHANGED_FILES=$(git diff --name-only HEAD^ HEAD || echo "")
+if echo "$CHANGED_FILES" | grep -qE '^(docs\/|README\.md|.*\.mdx?)$'; then
+  echo "Only docs changed. Skipping build."
+  exit 0
+fi
+
+# 그 외에는 빌드 진행(비무시)
+exit 1
+```
+
+> 조직 정책에 맞게 감시 경로를 조정하세요. 예: `src/` 하위가 바뀌지 않았으면 무시.
+
+---
+
+## 모노레포/팀 규모 확장 팁
+
+- **rootDirectory** 지정으로 앱/패키지 경계 명확히 (Vercel Project Settings)
+- 앱마다 별도 프로젝트로 분리하고 공통 패키지는 캐시/빌드 파이프라인을 최적화(Turborepo 사용 시 캐시 활용)
+- 팀이 늘수록 운영 도메인은 1개, 프리뷰는 와일드카드 다중 도메인으로 가시성 확보
+
+---
+
+## 운영 체크리스트(요약)
+
+- [ ] `vercel.json`으로 main 자동 배포 off, `dev`/`stage` 프리뷰 on
+- [ ] 브랜치 보호 + 필수 체크(테스트/E2E/Lint/Vercel 빌드) 설정
+- [ ] 프리뷰 도메인 와일드카드(`*.preview.example.com`) 연결
+- [ ] 환경 변수 3단 분리(Development/Preview/Production)
+- [ ] 프리뷰 noindex 적용(미들웨어 또는 서버 헤더)
+- [ ] 롤백/승격 절차 숙지(대시보드에서 이전 배포로 복귀 가능)
+- [ ] 릴리즈 태그/체인지로그 운영
+
+> 위 원칙만 지켜도 “의도치 않은 운영 배포” 위험을 크게 낮추고, 프리뷰 속도는 유지할 수 있습니다.
